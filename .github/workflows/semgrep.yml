@@ -3,7 +3,7 @@ name: DevSecOps - Semgrep SAST Scan
 on:
   workflow_dispatch:
   push:
-    branches: ["main"]
+    branches: ["**"]
   pull_request:
     branches: ["main"]
 permissions:

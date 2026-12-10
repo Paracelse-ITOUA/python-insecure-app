@@ -1,12 +1,11 @@
 name: DevSecOps - Gitleaks Secret Scan
 
 on:
+  workflow_dispatch:
   push:
     branches: ["**"]
   pull_request:
-    branches: ["**"]
-  workflow_dispatch:
-
+    branches: ["main"]
 jobs:
   gitleaks_scan:
     name: Run Gitleaks & Evaluate Threshold
