@@ -1,6 +1,11 @@
 name: DevSecOps - Semgrep SAST Scan
+
 on:
   workflow_dispatch:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
 permissions:
   contents: read
   security-events: write

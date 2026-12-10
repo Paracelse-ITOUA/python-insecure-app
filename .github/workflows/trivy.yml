@@ -1,10 +1,10 @@
 name: DevSecOps - Trivy SCA Dependency Scan
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
 permissions:
   contents: read
   security-events: write
