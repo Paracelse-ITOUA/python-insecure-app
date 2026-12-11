@@ -1,0 +1,85 @@
+name: DevSecOps - Trivy Container Image Scan
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  docker-build-and-scan:
+    name: Trivy Image Quality Gate
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Build hardened Docker image
+        run: |
+          docker build --pull \
+            -f Dockerfile.hardened \
+            -t python-insecure-app:${GITHUB_SHA} .
+
+      - name: Verify container hardening
+        run: |
+          IMAGE="python-insecure-app:${GITHUB_SHA}"
+
+          docker image inspect "$IMAGE" \
+            --format 'User={{.Config.User}} Size={{.Size}}'
+
+          test "$(docker image inspect "$IMAGE" \
+            --format '{{.Config.User}}')" = "65532:65532"
+
+      - name: Trivy Image Scan - CVE table
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: python-insecure-app:${{ github.sha }}
+          scanners: vuln
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '0'
+          version: 'v0.77.0'
+
+      - name: Trivy Image Scan - blocking SARIF gate
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: python-insecure-app:${{ github.sha }}
+          scanners: vuln
+          format: sarif
+          output: trivy-image-results.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          exit-code: '1'
+          version: 'v0.77.0'
+          skip-setup-trivy: true
+          cache: false
+        env:
+          TRIVY_SKIP_DB_UPDATE: 'true'
+
+      - name: Save SARIF as workflow artifact
+        if: ${{ always() && hashFiles('trivy-image-results.sarif') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trivy-image-results
+          path: trivy-image-results.sarif
+
+      - name: Upload Trivy SARIF to GitHub Security
+        if: ${{ always() && hashFiles('trivy-image-results.sarif') != '' }}
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          sarif_file: trivy-image-results.sarif
+          category: trivy-image
