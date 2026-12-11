@@ -1,50 +1,67 @@
-name: DevSecOps - Trivy Container Image Scan
-
+name: DevSecOps - Trivy SCA Dependency Scan
 on:
+  workflow_dispatch:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
-    branches: [main]
-
+    branches: ["main"]
 permissions:
   contents: read
   security-events: write
-
 jobs:
-  docker-build-and-scan:
+  trivy-sca:
+    name: Trivy SCA Quality Gate
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Build Docker image
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Inspect source manifests
         run: |
-          docker build -f Dockerfile.vulnerable \
-            -t python-insecure-app:${{ github.sha }} .
-
-      - name: Trivy Image Scan
+          cat requirements/common.in pyproject.toml
+          if [ -f requirements.txt ]; then cat requirements.txt; fi
+      - name: Run Trivy SCA - CVE table
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          scan-type: image
-          image-ref: python-insecure-app:${{ github.sha }}
+          scan-type: fs
+          skip-dirs: "labs/triage-sca"
+          version: "v0.77.0"
+          scan-ref: '.'
           scanners: vuln
-          format: sarif
-          output: trivy-image-results.sarif
+          format: table
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          exit-code: '1'
-
-      - name: Upload SARIF
-        if: always()
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+          exit-code: '0'
+      - name: Run Trivy SCA - blocking SARIF gate
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          sarif_file: trivy-image-results.sarif
-
-      - name: Upload report
-        if: always()
+          scan-type: fs
+          skip-dirs: "labs/triage-sca"
+          version: "v0.77.0"
+          scan-ref: '.'
+          scanners: vuln
+          format: sarif
+          output: trivy-results.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          exit-code: '1'
+          skip-setup-trivy: true
+          cache: false
+        env:
+          TRIVY_SKIP_DB_UPDATE: 'true'
+      - name: Save SARIF as workflow artifact
+        if: ${{ always() && hashFiles('trivy-results.sarif') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: trivy-image-results
-          path: trivy-image-results.sarif
-          retention-days: 14
+          name: trivy-results
+          path: trivy-results.sarif
+      - name: Upload Trivy SARIF to GitHub Security
+        if: ${{ always() && hashFiles('trivy-results.sarif') != '' }}
+        # Un échec de publication ne doit pas masquer le résultat de la Quality Gate.
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-sca

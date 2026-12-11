@@ -1,0 +1,27 @@
+{
+    "CVE-2025-3248": {
+        "asset": 3,
+        "reachability": "reachable",
+        "public_exploit": true
+    },
+    "CVE-2022-34265": {
+        "asset": 3,
+        "reachability": "reachable",
+        "public_exploit": true
+    },
+    "CVE-2024-23334": {
+        "asset": 2,
+        "reachability": "reachable",
+        "public_exploit": true
+    },
+    "CVE-2024-35195": {
+        "asset": 1,
+        "reachability": "reachable",
+        "public_exploit": false
+    },
+    "CVE-2020-14343": {
+        "asset": 1,
+        "reachability": "not_reachable",
+        "public_exploit": false
+    }
+}
