@@ -1,0 +1,5 @@
+langflow==1.2.0
+Django==4.0.5
+aiohttp==3.9.1
+requests==2.31.0
+PyYAML==5.3.1
