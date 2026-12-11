@@ -1,0 +1,106 @@
+name: DevSecOps - Checkov IaC Security Scan
+
+# =============================================================================
+# DECLENCHEURS
+# =============================================================================
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
+
+# Permissions minimales pour le checkout et Code Scanning.
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  checkov-iac:
+    name: Checkov IaC Quality Gate
+    runs-on: ubuntu-latest
+
+    steps:
+
+      # =======================================================================
+      # 1. RECUPERATION DU CODE SOURCE
+      # =======================================================================
+
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      # =======================================================================
+      # 2. VERIFICATION DU PERIMETRE
+      # =======================================================================
+      # Eviter une validation erronee si les fichiers attendus sont absents.
+
+      - name: Verify IaC scan targets
+        run: |
+          test -s infra/main.tf
+          test -s Dockerfile.hardened
+
+          echo "Terraform and Dockerfile targets: OK"
+
+      # =======================================================================
+      # 3. ANALYSE STATIQUE IAC - QUALITY GATE BLOQUANTE
+      # =======================================================================
+      # Analyse Terraform et Dockerfile.
+      # Aucun compte Cloud ni deploiement necessaire.
+      # Aucun filtre de severite ni exception globale de regle.
+
+      - name: Run Checkov IaC Scan
+        uses: bridgecrewio/checkov-action@fbad74212186c2f7e34d7c9ca11520926da12d14 # v12
+        with:
+          directory: .
+
+          framework: terraform,dockerfile
+
+          # Exclure uniquement les laboratoires et artefacts pedagogiques.
+          # Le Dockerfile.hardened reste dans le perimetre obligatoire.
+          skip_path: '(^|/)labs(/|$),(^|/)reports(/|$),(^|/)Dockerfile\.vulnerable$'
+
+          # Rapport lisible et rapport compatible GitHub Code Scanning.
+          output_format: cli,sarif
+          output_file_path: console,checkov-results.sarif
+
+          # Bloquer la CI sur toute violation non justifiee.
+          soft_fail: false
+
+          # Limiter les operations externes inutiles.
+          download_external_modules: false
+          skip_results_upload: true
+
+          # Afficher les controles reussis et echoues.
+          quiet: false
+          compact: true
+
+      # =======================================================================
+      # 4. CONSERVATION DU RAPPORT SARIF
+      # =======================================================================
+
+      - name: Save Checkov SARIF as workflow artifact
+        if: ${{ always() && hashFiles('checkov-results.sarif') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: checkov-results
+          path: checkov-results.sarif
+          retention-days: 14
+
+      # =======================================================================
+      # 5. PUBLICATION DANS GITHUB CODE SCANNING
+      # =======================================================================
+
+      - name: Upload Checkov SARIF to GitHub Security
+        if: ${{ always() && hashFiles('checkov-results.sarif') != '' }}
+
+        # Une erreur de publication ne doit pas determiner
+        # le resultat de la Quality Gate Checkov.
+        continue-on-error: true
+
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          sarif_file: checkov-results.sarif
+          category: checkov-iac

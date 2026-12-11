@@ -1,3 +1,18 @@
+# =============================================================================
+# Terraform / Infrastructure as Code
+# =============================================================================
+
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log
+.terraformrc
+terraform.rc
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

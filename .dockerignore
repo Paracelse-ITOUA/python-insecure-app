@@ -1,3 +1,6 @@
+# Infrastructure as Code
+infra/
+
 # Git
 .git
 .github
