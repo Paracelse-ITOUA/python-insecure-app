@@ -1,0 +1,85 @@
+# =============================================================================
+# IMAGES DE BASE - DIGEST PINNING
+# =============================================================================
+# Builder : Chainguard avec outils de construction.
+# Runtime : Chainguard minimal, base Wolfi.
+#
+# Les digests garantissent l'identite des images utilisees.
+# Builder et runtime doivent utiliser une version Python compatible.
+# =============================================================================
+
+ARG BUILDER_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:0461311b06035fef2d92e12f8464bb7350f58ce0b733659b76978b4775e3ca8a
+ARG RUNTIME_IMAGE=cgr.dev/chainguard/python:latest@sha256:d8ff1d44bbfbff05a16cddf89034db28b13ad4a53ff9064b131f543970adec96
+
+# =============================================================================
+# STAGE 1 : BUILDER
+# =============================================================================
+# Installation des dependances applicatives uniquement.
+# Les outils de construction ne seront pas copies dans le runtime.
+# =============================================================================
+
+FROM ${BUILDER_IMAGE} AS builder
+
+# Privileges limites au stage de construction pour creer /opt/venv.
+USER 0:0
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    VIRTUAL_ENV=/opt/venv
+
+WORKDIR /app
+
+COPY requirements.txt .
+
+# Creation d'un environnement virtuel sans pip.
+#
+# Le pip du builder installe les dependances dans le venv.
+# Cela evite d'embarquer pip et ses bibliotheques internes,
+# notamment les metadonnees setuptools vulnerables.
+#
+# pip check verifie la coherence des dependances installees.
+
+RUN python -m venv --without-pip "${VIRTUAL_ENV}" \
+    && python -m pip --python "${VIRTUAL_ENV}" install \
+       --no-cache-dir -r requirements.txt \
+    && python -m pip --python "${VIRTUAL_ENV}" check
+
+# =============================================================================
+# STAGE 2 : RUNTIME DISTROLESS
+# =============================================================================
+# Image minimale :
+#   - Pas de shell
+#   - Pas de gestionnaire de paquets
+#   - Pas de pip dans le venv
+#   - Pas d'outils de construction
+#   - Execution non-root
+# =============================================================================
+
+FROM ${RUNTIME_IMAGE} AS runtime
+
+LABEL project="Python Insecure App" \
+      service="FastAPI" \
+      security.hardened="chainguard-distroless-nonroot"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:/usr/bin:/bin"
+
+WORKDIR /app
+
+# Copie selective des dependances applicatives.
+# Les fichiers restent detenus par root pour limiter leur modification
+# par l'utilisateur executant l'application.
+
+COPY --from=builder --chown=0:0 /opt/venv /opt/venv
+
+# Copie du code applicatif uniquement.
+COPY --chown=0:0 app ./app
+
+# Execution sans privilege root.
+USER 65532:65532
+
+EXPOSE 1337
+
+ENTRYPOINT ["/opt/venv/bin/python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "1337"]

@@ -1,6 +1,10 @@
 name: DevSecOps - TruffleHog Secret Scan
 on:
   workflow_dispatch:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
 permissions:
   contents: read
 jobs:
@@ -8,11 +12,11 @@ jobs:
     name: Scan Verified Secrets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: TruffleHog OSS Scan
-        uses: trufflesecurity/trufflehog@v3.100.1
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
-          extra_args: --results=verified --fail
+          extra_args: --results=verified

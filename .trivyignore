@@ -1,0 +1,7 @@
+
+# TP6 - CVE-2021-33503 : ReDoS urllib3 (exemple d'exception).
+# Hypothèse pédagogique : parsing limité à un diagnostic interne avec entrées contrôlées.
+# Reachability non démontrée ; la restriction réseau seule ne suffit pas.
+# Exception de démonstration sur une CVE déjà corrigée par la mise à jour.
+# Expiration : 2026-12-31 ; revue Security Champion ESIEA à effectuer (non validée).
+CVE-2021-33503 exp:2026-12-31

@@ -176,3 +176,8 @@ requirements/*.txt
 .trivy/
 .zap/
 openbao/
+
+# Generated security reports
+/reports/
+*.sarif
+gitleaks-report.json

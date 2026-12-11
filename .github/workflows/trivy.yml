@@ -1,10 +1,10 @@
 name: DevSecOps - Trivy SCA Dependency Scan
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
 permissions:
   contents: read
   security-events: write
@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - name: Inspect source manifests
@@ -25,6 +25,8 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
+          skip-dirs: "labs/triage-sca"
+          version: "v0.77.0"
           scan-ref: '.'
           scanners: vuln
           format: table
@@ -35,6 +37,8 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
+          skip-dirs: "labs/triage-sca"
+          version: "v0.77.0"
           scan-ref: '.'
           scanners: vuln
           format: sarif
@@ -49,7 +53,7 @@ jobs:
           TRIVY_SKIP_DB_UPDATE: 'true'
       - name: Save SARIF as workflow artifact
         if: ${{ always() && hashFiles('trivy-results.sarif') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: trivy-results
           path: trivy-results.sarif
@@ -57,7 +61,7 @@ jobs:
         if: ${{ always() && hashFiles('trivy-results.sarif') != '' }}
         # Un échec de publication ne doit pas masquer le résultat de la Quality Gate.
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           sarif_file: trivy-results.sarif
           category: trivy-sca

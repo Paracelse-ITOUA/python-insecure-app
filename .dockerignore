@@ -1,13 +1,41 @@
-.*
+# Git
+.git
+.github
+
+# Python
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# IDE
+.vscode/
+.idea/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# DevSecOps labs and reports
+labs/
+reports/
+scripts/
+*.sarif
+
+# Documentation
 *.md
-*.svg
-*.txt
-**/__pycache__
-**/*.po
-**/lost+found
+docs/
+
+# Docker
 Dockerfile*
-LICENSE
-Makefile
-requirements/*.in
-scripts
-tests
+docker-compose*.yml
+
+# Required application dependencies
+!requirements.txt
