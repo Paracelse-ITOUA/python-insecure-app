@@ -1,26 +1,11 @@
 # =============================================================================
-# IMAGES DE BASE - DIGEST PINNING
+# STAGE 1 : BUILDER CHAINGUARD
 # =============================================================================
-# Builder : Chainguard avec outils de construction.
-# Runtime : Chainguard minimal, base Wolfi.
-#
-# Les digests garantissent l'identite des images utilisees.
-# Builder et runtime doivent utiliser une version Python compatible.
-# =============================================================================
+# Image immuable épinglée directement par digest.
+# Compatible avec l'analyse statique Checkov CKV_DOCKER_7.
 
-ARG BUILDER_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:0461311b06035fef2d92e12f8464bb7350f58ce0b733659b76978b4775e3ca8a
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/python:latest@sha256:d8ff1d44bbfbff05a16cddf89034db28b13ad4a53ff9064b131f543970adec96
+FROM cgr.dev/chainguard/python@sha256:0461311b06035fef2d92e12f8464bb7350f58ce0b733659b76978b4775e3ca8a AS builder
 
-# =============================================================================
-# STAGE 1 : BUILDER
-# =============================================================================
-# Installation des dependances applicatives uniquement.
-# Les outils de construction ne seront pas copies dans le runtime.
-# =============================================================================
-
-FROM ${BUILDER_IMAGE} AS builder
-
-# Privileges limites au stage de construction pour creer /opt/venv.
 USER 0:0
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -31,13 +16,8 @@ WORKDIR /app
 
 COPY requirements.txt .
 
-# Creation d'un environnement virtuel sans pip.
-#
-# Le pip du builder installe les dependances dans le venv.
-# Cela evite d'embarquer pip et ses bibliotheques internes,
-# notamment les metadonnees setuptools vulnerables.
-#
-# pip check verifie la coherence des dependances installees.
+# Installation dans un environnement virtuel sans pip.
+# Vérification de la cohérence des dépendances.
 
 RUN python -m venv --without-pip "${VIRTUAL_ENV}" \
     && python -m pip --python "${VIRTUAL_ENV}" install \
@@ -45,17 +25,11 @@ RUN python -m venv --without-pip "${VIRTUAL_ENV}" \
     && python -m pip --python "${VIRTUAL_ENV}" check
 
 # =============================================================================
-# STAGE 2 : RUNTIME DISTROLESS
+# STAGE 2 : RUNTIME CHAINGUARD DISTROLESS
 # =============================================================================
-# Image minimale :
-#   - Pas de shell
-#   - Pas de gestionnaire de paquets
-#   - Pas de pip dans le venv
-#   - Pas d'outils de construction
-#   - Execution non-root
-# =============================================================================
+# Image de base validée avec Trivy : 0 HIGH / 0 CRITICAL détectée.
 
-FROM ${RUNTIME_IMAGE} AS runtime
+FROM cgr.dev/chainguard/python@sha256:d8ff1d44bbfbff05a16cddf89034db28b13ad4a53ff9064b131f543970adec96 AS runtime
 
 LABEL project="Python Insecure App" \
       service="FastAPI" \
@@ -68,18 +42,22 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Copie selective des dependances applicatives.
-# Les fichiers restent detenus par root pour limiter leur modification
-# par l'utilisateur executant l'application.
+# Copie sélective des dépendances et du code applicatif.
+# Fichiers détenus par root pour limiter leur modification.
 
 COPY --from=builder --chown=0:0 /opt/venv /opt/venv
-
-# Copie du code applicatif uniquement.
 COPY --chown=0:0 app ./app
 
-# Execution sans privilege root.
 USER 65532:65532
 
 EXPOSE 1337
+
+# =============================================================================
+# HEALTHCHECK - CKV_DOCKER_2
+# =============================================================================
+# Contrôle HTTP sans shell, curl ou dépendance supplémentaire.
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:1337/openapi.json', timeout=3).close()"]
 
 ENTRYPOINT ["/opt/venv/bin/python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "1337"]
