@@ -1,0 +1,44 @@
+# =============================================================================
+# STAGE 1 - BUILDER
+# =============================================================================
+
+FROM python:3.13-slim-trixie AS builder
+
+# Apply Debian security updates
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
+
+# Update the Python package manager
+RUN python -m pip install --no-cache-dir --upgrade pip==26.3.1
+
+WORKDIR /app
+
+COPY requirements.txt .
+
+# Create a virtual environment without pip
+RUN ln -s /usr/local/bin/python /usr/bin/python \
+    && /usr/bin/python -m venv --without-pip /opt/venv \
+    && python -m pip --python /opt/venv install \
+       --no-cache-dir -r requirements.txt
+
+
+# =============================================================================
+# STAGE 2 - DISTROLESS RUNTIME
+# =============================================================================
+
+FROM gcr.io/distroless/python3-debian13:nonroot
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+COPY --from=builder /opt/venv /opt/venv
+COPY app ./app
+
+USER 65532:65532
+
+EXPOSE 1337
+
+ENTRYPOINT ["/opt/venv/bin/python3", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "1337"]
