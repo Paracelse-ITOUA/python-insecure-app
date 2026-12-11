@@ -11,7 +11,6 @@ on:
   pull_request:
     branches: ["main"]
 
-# Permissions minimales nécessaires au checkout et à la publication SARIF.
 permissions:
   contents: read
   security-events: write
@@ -30,12 +29,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          # Ne pas conserver les identifiants Git sur le runner.
           persist-credentials: false
 
       # =======================================================================
-      # 2. CONSTRUCTION DE L'IMAGE DURCIE
+      # 2. CONSTRUCTION DE L'IMAGE CHAINGUARD
       # =======================================================================
+      # Les images de base sont epinglees par digest dans le Dockerfile.
+      # --pull garantit la recuperation des images de base necessaires.
 
       - name: Build hardened Docker image
         run: |
@@ -46,29 +46,68 @@ jobs:
       # =======================================================================
       # 3. VERIFICATION DU DURCISSEMENT
       # =======================================================================
+      # Verification de l'utilisateur configure, de l'utilisateur effectif,
+      # de l'absence des outils inutiles et des imports applicatifs.
 
       - name: Verify container hardening
         run: |
           IMAGE="python-insecure-app:${GITHUB_SHA}"
 
-          # Afficher l'utilisateur configure et la taille de l'image.
           docker image inspect "$IMAGE" \
             --format 'User={{.Config.User}} Size={{.Size}}'
 
-          # Bloquer si l'image n'utilise pas l'utilisateur Distroless non-root.
           test "$(docker image inspect "$IMAGE" \
             --format '{{.Config.User}}')" = "65532:65532"
 
+          docker run --rm \
+            --entrypoint /opt/venv/bin/python \
+            "$IMAGE" -c '
+          import os
+          import sys
+          import shutil
+          import importlib.util
+
+          print("Python:", sys.version)
+          print("UID:", os.getuid())
+          print("GID:", os.getgid())
+
+          assert os.getuid() == 65532, "Unexpected UID"
+          assert os.getgid() == 65532, "Unexpected GID"
+
+          for tool in ["sh", "bash", "apk", "apt", "curl", "wget", "pip"]:
+              path = shutil.which(tool)
+              print(f"{tool:<16}: {path}")
+              assert path is None, f"Unexpected tool: {tool}"
+
+          for module in ["pip", "setuptools", "wheel", "pkg_resources"]:
+              spec = importlib.util.find_spec(module)
+              print(f"{module:<16}: {spec}")
+              assert spec is None, f"Unexpected module: {module}"
+
+          from app.main import app
+          from pydantic_core import SchemaValidator
+
+          print("Application imports: OK")
+          print("Container hardening: PASS")
+          '
+
       # =======================================================================
-      # 4. AUDIT COMPLET - NON BLOQUANT
+      # 4. CONFIGURATION DU SCAN STRICT
       # =======================================================================
-      # Objectif :
-      #   - Mesurer le risque residuel de l'image finale.
-      #   - Afficher toutes les vulnerabilites HIGH et CRITICAL detectees.
-      #   - Inclure les vulnerabilites sans correctif disponible.
-      #   - Ne pas appliquer les exceptions .trivyignore.
-      #   - Ne pas bloquer la CI sur les vulnerabilites detectees.
+      # Utiliser des fichiers vides pour eviter que les configurations
+      # et exclusions Trivy du depot ne reduisent le perimetre du scan.
+
+      - name: Prepare strict Trivy configuration
+        run: |
+          printf '{}\n' > "${RUNNER_TEMP}/trivy-audit.yaml"
+          touch "${RUNNER_TEMP}/trivy-audit.ignore"
+
       # =======================================================================
+      # 5. AUDIT COMPLET - NON BLOQUANT SUR DETECTION DE CVE
+      # =======================================================================
+      # Toutes les HIGH et CRITICAL sont affichees dans les logs.
+      # Les vulnerabilites sans correctif sont incluses si le scanner
+      # dispose des donnees necessaires.
 
       - name: Trivy Image Scan - Full HIGH and CRITICAL audit
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -76,35 +115,32 @@ jobs:
           scan-type: image
           image-ref: python-insecure-app:${{ github.sha }}
           scanners: vuln
+          vuln-type: os,library
           format: table
-
           severity: HIGH,CRITICAL
 
-          # Inclure les vulnerabilites avec ET sans correctif.
+          # Inclure les CVE sans correctif.
           ignore-unfixed: false
 
-          # Audit informatif : ne pas bloquer sur les CVE detectees.
+          # Ne pas bloquer avant la generation du rapport SARIF.
           exit-code: '0'
 
           version: 'v0.77.0'
 
+          trivy-config: ${{ runner.temp }}/trivy-audit.yaml
+
         env:
-          # Utiliser un fichier d'exclusion vide.
-          TRIVY_IGNOREFILE: /dev/null
-
-          # Forcer false, car cette valeur par defaut peut ne pas
-          # etre exportee par trivy-action.
+          TRIVY_FORMAT: table
+          TRIVY_PKG_TYPES: os,library
           TRIVY_IGNORE_UNFIXED: 'false'
+          TRIVY_IGNOREFILE: ${{ runner.temp }}/trivy-audit.ignore
 
       # =======================================================================
-      # 5. QUALITY GATE SARIF - BLOQUANT
+      # 6. QUALITY GATE STRICT - ZERO HIGH / CRITICAL
       # =======================================================================
-      # Politique de securite actuelle :
-      #   - Bloquer les HIGH et CRITICAL disposant d'un correctif.
-      #   - Ne pas bloquer sur les vulnerabilites sans correctif.
-      #   - Generer un rapport SARIF pour GitHub Code Scanning.
-      #   - Ne pas appliquer les exceptions .trivyignore.
-      # =======================================================================
+      # Toute HIGH ou CRITICAL detectee entraine un echec.
+      # Aucune exception .trivyignore n'est appliquee.
+      # Les CVE sans correctif ne sont plus filtrees.
 
       - name: Trivy Image Scan - blocking SARIF gate
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -112,69 +148,60 @@ jobs:
           scan-type: image
           image-ref: python-insecure-app:${{ github.sha }}
           scanners: vuln
+          vuln-type: os,library
+
           format: sarif
           output: trivy-image-results.sarif
 
           severity: HIGH,CRITICAL
 
-          # Appliquer egalement le filtre de severite au rapport SARIF.
-          # Sans cette option, l'action peut analyser toutes les severites.
+          # Appliquer egalement le filtre de severite au SARIF.
           limit-severities-for-sarif: true
 
-          # Bloquer uniquement les vulnerabilites avec correctif disponible.
-          ignore-unfixed: true
+          # Ne plus exclure les vulnerabilites sans correctif.
+          ignore-unfixed: false
 
-          # Faire echouer le job si une vulnerabilite bloquante est detectee.
+          # Bloquer la CI sur toute HIGH ou CRITICAL detectee.
           exit-code: '1'
 
           version: 'v0.77.0'
 
-          # Reutiliser Trivy installe pendant l'audit precedent.
-          skip-setup-trivy: true
+          trivy-config: ${{ runner.temp }}/trivy-audit.yaml
 
-          # Eviter une seconde operation de cache GitHub Actions.
+          # Reutiliser Trivy et la base CVE du premier scan.
+          skip-setup-trivy: true
           cache: false
 
         env:
-          # Reutiliser la base CVE chargee pendant le premier scan.
-          # Les deux scans utilisent ainsi la meme base de vulnerabilites.
           TRIVY_SKIP_DB_UPDATE: 'true'
-
-          # Ne pas appliquer les exceptions .trivyignore.
-          TRIVY_IGNOREFILE: /dev/null
+          TRIVY_PKG_TYPES: os,library
+          TRIVY_IGNORE_UNFIXED: 'false'
+          TRIVY_IGNOREFILE: ${{ runner.temp }}/trivy-audit.ignore
 
       # =======================================================================
-      # 6. CONSERVATION DU RAPPORT SARIF
+      # 7. CONSERVATION DU RAPPORT SARIF
       # =======================================================================
 
       - name: Save SARIF as workflow artifact
-
-        # Conserver le rapport meme lorsque la Quality Gate echoue,
-        # uniquement si le rapport a effectivement ete genere.
         if: ${{ always() && hashFiles('trivy-image-results.sarif') != '' }}
-
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: trivy-image-results
           path: trivy-image-results.sarif
-
-          # Duree de conservation du rapport en jours.
           retention-days: 14
 
       # =======================================================================
-      # 7. PUBLICATION DANS GITHUB CODE SCANNING
+      # 8. PUBLICATION DANS GITHUB CODE SCANNING
       # =======================================================================
 
       - name: Upload Trivy SARIF to GitHub Security
         if: ${{ always() && hashFiles('trivy-image-results.sarif') != '' }}
 
-        # Une erreur de publication ne doit pas determiner
-        # le resultat de la Quality Gate Trivy.
+        # Une erreur de publication ne doit pas masquer
+        # le resultat du Quality Gate Trivy.
         continue-on-error: true
 
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           sarif_file: trivy-image-results.sarif
-
-          # Distinguer le scan Docker du scan SCA applicatif.
           category: trivy-image
